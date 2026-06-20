@@ -326,6 +326,13 @@ class Pi0FAST(_model.BaseModel):
             # if you kept decode_step as a scalar per sample in _sample_one, it'll come out (n_samples,)
             "decode_step": aux_vmap["decode_step"].squeeze(),
         }
-        
-        
+
+        # Per-layer hidden states at the last input (prefix) token. Captured once from the
+        # single prefill pass (shared across all sampled sequences), so it lives outside the
+        # vmap. aux_out["hidden_states_all_layers"]: (depth, batch, prefill_size, width)
+        # -> take last token -> (depth, batch, width) -> (batch, depth, width).
+        aux["prefill_hidden_all_layers"] = jnp.transpose(
+            aux_out["hidden_states_all_layers"][:, :, -1, :], (1, 0, 2)
+        )
+
         return tokens, aux

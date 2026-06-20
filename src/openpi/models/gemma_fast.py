@@ -269,7 +269,10 @@ class Block(nn.Module):
         outputs = self.mlp(attn_output)
         outputs = self.drop(outputs, deterministic)
         outputs = residual + outputs
-        return outputs, kv_cache
+        # `outputs` is the carry (threaded to the next layer); the second copy is a
+        # per-layer scan output that nn.scan stacks along the layer axis, exposing the
+        # post-block residual stream of every transformer layer.
+        return outputs, (kv_cache, outputs)
 
 
 KVCache: TypeAlias = tuple[at.Int[at.Array, " b"], at.Float[at.Array, "b _t _k _h"], at.Float[at.Array, "b _t _v _h"]]
@@ -402,9 +405,12 @@ class Module(nn.Module):
             )(parent=layers, **block_kw)
         ]
         for block in blocks:
-            x, kv_cache = block(x, kv_cache, positions, mask, decode, deterministic)
+            x, (kv_cache, hidden_all_layers) = block(x, kv_cache, positions, mask, decode, deterministic)
 
         assert x.dtype == jnp.dtype(self.embed_dtype)  # Sanity check.
+        # Post-block residual stream of every layer, stacked on the leading layer axis:
+        # (depth, B, T, width). hidden_all_layers[-1] == out["encoded"] (pre final_norm).
+        out["hidden_states_all_layers"] = hidden_all_layers
         out["encoded"] = x
 
         x = RMSNorm(name="final_norm")(x)
